@@ -1,0 +1,17 @@
+# MySQL för inlämning 3, separat från andra inlämningar (eget projektnamn, egen port och egen volym).
+# Lösenordet läses från filen .env, som inte checkas in i repot (se .env.example).
+name: inl3
+services:
+  db:
+    image: mysql:latest
+    container_name: inl3-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_PASS}
+    ports:
+      - "3309:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+
+volumes:
+  mysql-data:
+    name: inl3_mysql-data

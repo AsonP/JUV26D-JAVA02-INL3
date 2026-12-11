@@ -1,0 +1,9 @@
+# Byggfiler
+target/
+
+# IntelliJ
+.idea/
+*.iml
+
+# Hemligheter
+.env
