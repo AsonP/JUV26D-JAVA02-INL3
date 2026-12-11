@@ -1832,7 +1832,11 @@ volumes:
     name: inl3_mysql-data
 ```
 
-### `.env.example`
+### `.env` – miljövariabler (checkas inte in)
+
+Docker Compose och körkonfigurationen för `Main` i IntelliJ läser lösenord och anslutningsuppgifter från
+filen `.env` i projektmappen. Den står i `.gitignore` och finns därför **inte** i repot, så att inget riktigt
+lösenord blir synligt. I repot finns i stället mallen `.env.example` med samma variabler:
 
 ```properties
 # Mall för .env. Kopiera till .env och välj ett eget lösenord.
@@ -1842,6 +1846,8 @@ MYSQL_URL=jdbc:mysql://localhost:3309/gymdb
 MYSQL_USER=root
 MYSQL_PASS=byt-mig
 ```
+
+Skapa din egen `.env` från mallen (Windows: `copy .env.example .env`) och byt `byt-mig` mot ett eget lösenord.
 
 ### `.gitignore`
 
