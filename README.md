@@ -29,7 +29,7 @@ Konfigurationen görs i Java-kod med `PersistenceConfiguration`, utan `persisten
 | 3. SQL-frågor med svar: veckodag, JOIN, GROUP BY, instruktörer utan pass | [SQL-frågor och svar](#sql-frågor-och-svar), `sql/queries.sql` |
 | 4. Entiteter med Hibernate 7 och `jakarta.persistence`: `@OneToMany(mappedBy)` och `@ManyToOne` | `Instructor`, `WorkoutClass` |
 | 5. `WorkoutClassRepository` med `create`, `findById`, `findAll`, `update`, `delete`, `findByWeekday` (JPQL med namngiven parameter) | `WorkoutClassRepository` |
-| 5. Transaktion med commit och rollback, EntityManager stängs alltid | `BaseRepository.inTransaction`, try-with-resources |
+| 5. Transaktion med commit och rollback, EntityManager stängs alltid | try/catch med `begin`, `commit` och `rollback` i varje skrivande metod, try-with-resources |
 | 6. `Main` visar alla CRUD-operationer | `Main`, [Körresultat](#körresultat-från-main) |
 | 7. README.md med SQL och all Java-kod | Den här filen |
 | 8. Fördjupning: `member` (unik e-post), `booking` med kompositnyckel, 3 medlemmar, 7 bokningar, SQL för bokningar per pass | `sql/create.sql`, SQL-fråga 5 |
@@ -38,7 +38,7 @@ Konfigurationen görs i Java-kod med `PersistenceConfiguration`, utan `persisten
 | Checklista | Hur |
 |---|---|
 | `create.sql` kan köras flera gånger utan fel | Tar bort och skapar `gymdb` på nytt |
-| Alla metoder med transaktioner, stängd EntityManager och stängd anslutning | `inTransaction`, try-with-resources för `EntityManager` och `EntityManagerFactory` |
+| Alla metoder med transaktioner, stängd EntityManager och stängd anslutning | try/catch med `commit`/`rollback`, try-with-resources för `EntityManager` och `EntityManagerFactory` |
 | Inga lösenord eller hemligheter i repot | Lösenordet ligger i `.env`, som står i `.gitignore` |
 | README.md med SQL, frågor och svar och all Java-kod, inklusive fördjupningen | Den här filen |
 
@@ -56,8 +56,8 @@ inl3-gymdb/
     ├── Main.java
     ├── config/DatabaseConfig.java    PersistenceConfiguration + miljövariabler
     ├── entity/                       Instructor, WorkoutClass, Member
-    └── repository/                   BaseRepository, WorkoutClassRepository,
-                                      InstructorRepository, MemberRepository
+    └── repository/                   WorkoutClassRepository, InstructorRepository,
+                                      MemberRepository
 ```
 
 ## Så kör du projektet
@@ -83,9 +83,10 @@ och Java läser `MYSQL_URL`, `MYSQL_USER` och `MYSQL_PASS` som miljövariabler. 
 - **Anslutningen stängs:** `Main` öppnar `EntityManagerFactory` i *try-with-resources*. När den stängs
   stänger Hibernate alla anslutningar till databasen, även om ett fel inträffar.
 - **EntityManager stängs alltid:** varje repository-metod öppnar sin `EntityManager` i *try-with-resources*.
-- **Transaktioner:** `BaseRepository.inTransaction(...)` gör `begin` → arbete → `commit`, och `rollback`
-  om ett fel kastas. `create`, `update`, `delete` och `book` går via den. `Main` visar rollback genom att
-  försöka skapa ett pass med `max_spots = 0`, vilket stoppas av CHECK-villkoret.
+- **Transaktioner syns i varje metod:** `create`, `update`, `delete` och `book` har var sitt try-block med
+  `tx.begin()` → arbete → `tx.commit()`, och en `catch` som gör `tx.rollback()` om transaktionen är aktiv
+  och sedan kastar felet vidare. `Main` visar rollback genom att försöka skapa ett pass med `max_spots = 0`,
+  vilket stoppas av CHECK-villkoret.
 - **Repositoryn får `EntityManagerFactory` i konstruktorn**, som lärarens `ActorRepository`.
 - **JPQL med namngivna parametrar** (`:weekday`, `:id`, `:memberId`), ingen strängsammanfogning.
 - **Två sätt att hämta relationer i samma fråga**, båda från föreläsningen:
@@ -1379,61 +1380,6 @@ public class Member {
 }
 ```
 
-### `src/main/java/se/gym/repository/BaseRepository.java`
-
-```java
-package se.gym.repository;
-
-import jakarta.persistence.EntityManager;
-import jakarta.persistence.EntityManagerFactory;
-import jakarta.persistence.EntityTransaction;
-
-import java.util.function.Consumer;
-import java.util.function.Function;
-
-/**
- * Gemensam bas för repositoryn, byggd efter lärarens ActorRepository:
- * - EntityManagerFactory skickas in i konstruktorn.
- * - inTransaction/inTransactionVoid kör skrivande arbete i en transaktion:
- *   begin → arbete → commit, och rollback om något går fel.
- * - EntityManager öppnas i try-with-resources och stängs därför alltid.
- */
-public abstract class BaseRepository {
-
-    protected final EntityManagerFactory emf;
-
-    protected BaseRepository(EntityManagerFactory emf) {
-        this.emf = emf;
-    }
-
-    /** Kör arbete som returnerar ett värde i en transaktion. */
-    protected <T> T inTransaction(Function<EntityManager, T> work) {
-        try (EntityManager em = emf.createEntityManager()) {
-            EntityTransaction tx = em.getTransaction();
-            try {
-                tx.begin();
-                T result = work.apply(em);
-                tx.commit();
-                return result;
-            } catch (RuntimeException e) {
-                if (tx.isActive()) {   // bara en pågående transaktion kan rullas tillbaka
-                    tx.rollback();
-                }
-                throw e;
-            }
-        }
-    }
-
-    /** Kör arbete utan returvärde i en transaktion. */
-    protected void inTransactionVoid(Consumer<EntityManager> work) {
-        inTransaction(em -> {
-            work.accept(em);
-            return null;
-        });
-    }
-}
-```
-
 ### `src/main/java/se/gym/repository/WorkoutClassRepository.java`
 
 ```java
@@ -1441,6 +1387,7 @@ package se.gym.repository;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
+import jakarta.persistence.EntityTransaction;
 import se.gym.entity.Instructor;
 import se.gym.entity.WorkoutClass;
 
@@ -1450,30 +1397,43 @@ import java.util.Optional;
 
 /**
  * CRUD för träningspass.
- * - Skrivande metoder (create, update, delete) körs via inTransaction: commit, eller rollback vid fel.
- * - Läsande metoder öppnar en EntityManager i try-with-resources, så den stängs alltid.
- * - JOIN FETCH hämtar instruktören i samma fråga, så den går att läsa
+ * - Varje metod öppnar en egen EntityManager i try-with-resources, så den stängs alltid.
+ * - Skrivande metoder (create, update, delete) körs i en transaktion:
+ *   begin → arbete → commit, och rollback i catch om något går fel.
+ * - Läsande metoder använder join fetch så att instruktören är laddad
  *   även efter att EntityManager har stängts.
  */
-public class WorkoutClassRepository extends BaseRepository {
+public class WorkoutClassRepository {
+
+    private final EntityManagerFactory emf;
 
     public WorkoutClassRepository(EntityManagerFactory emf) {
-        super(emf);
+        this.emf = emf;
     }
 
     // ---------------------------------------------------------------- CREATE
 
     /** Sparar ett nytt pass och kopplar det till instruktören med angivet id. */
     public WorkoutClass create(WorkoutClass workoutClass, Integer instructorId) {
-        return inTransaction(em -> {
-            Instructor instructor = em.find(Instructor.class, instructorId);
-            if (instructor == null) {
-                throw new IllegalArgumentException("Instruktör med id " + instructorId + " finns inte");
+        try (EntityManager em = emf.createEntityManager()) {
+            EntityTransaction tx = em.getTransaction();
+            try {
+                tx.begin();
+                Instructor instructor = em.find(Instructor.class, instructorId);
+                if (instructor == null) {
+                    throw new IllegalArgumentException("Instruktör med id " + instructorId + " finns inte");
+                }
+                instructor.addWorkoutClass(workoutClass);   // sätter båda sidor av relationen
+                em.persist(workoutClass);
+                tx.commit();
+                return workoutClass;
+            } catch (RuntimeException e) {
+                if (tx.isActive()) {
+                    tx.rollback();
+                }
+                throw e;
             }
-            instructor.addWorkoutClass(workoutClass);   // sätter båda sidor av relationen
-            em.persist(workoutClass);
-            return workoutClass;
-        });
+        }
     }
 
     // ---------------------------------------------------------------- READ
@@ -1517,26 +1477,48 @@ public class WorkoutClassRepository extends BaseRepository {
 
     /** Uppdaterar ett befintligt pass (t.ex. ändrad tid eller antal platser) med merge. */
     public WorkoutClass update(WorkoutClass workoutClass) {
-        return inTransaction(em -> {
-            if (workoutClass.getId() == null || em.find(WorkoutClass.class, workoutClass.getId()) == null) {
-                throw new IllegalArgumentException("Passet finns inte i databasen och kan inte uppdateras");
+        try (EntityManager em = emf.createEntityManager()) {
+            EntityTransaction tx = em.getTransaction();
+            try {
+                tx.begin();
+                if (workoutClass.getId() == null || em.find(WorkoutClass.class, workoutClass.getId()) == null) {
+                    throw new IllegalArgumentException("Passet finns inte i databasen och kan inte uppdateras");
+                }
+                WorkoutClass merged = em.merge(workoutClass);
+                tx.commit();
+                return merged;
+            } catch (RuntimeException e) {
+                if (tx.isActive()) {
+                    tx.rollback();
+                }
+                throw e;
             }
-            return em.merge(workoutClass);
-        });
+        }
     }
 
     // ---------------------------------------------------------------- DELETE
 
     /** Tar bort passet. Returnerar true om något togs bort. Bokningar tas bort via ON DELETE CASCADE. */
     public boolean delete(Integer id) {
-        return inTransaction(em -> {
-            WorkoutClass workoutClass = em.find(WorkoutClass.class, id);
-            if (workoutClass == null) {
-                return false;
+        try (EntityManager em = emf.createEntityManager()) {
+            EntityTransaction tx = em.getTransaction();
+            try {
+                tx.begin();
+                WorkoutClass workoutClass = em.find(WorkoutClass.class, id);
+                if (workoutClass == null) {
+                    tx.commit();          // inget att ta bort, avsluta transaktionen normalt
+                    return false;
+                }
+                em.remove(workoutClass);
+                tx.commit();
+                return true;
+            } catch (RuntimeException e) {
+                if (tx.isActive()) {
+                    tx.rollback();
+                }
+                throw e;
             }
-            em.remove(workoutClass);
-            return true;
-        });
+        }
     }
 }
 ```
@@ -1558,10 +1540,12 @@ import java.util.Optional;
  * Läser instruktörer med deras pass (1:N från @OneToMany-sidan).
  * Visar entity graph som alternativ till join fetch, som i lärarens OneToManyMain.
  */
-public class InstructorRepository extends BaseRepository {
+public class InstructorRepository {
+
+    private final EntityManagerFactory emf;
 
     public InstructorRepository(EntityManagerFactory emf) {
-        super(emf);
+        this.emf = emf;
     }
 
     /**
@@ -1587,6 +1571,7 @@ package se.gym.repository;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
+import jakarta.persistence.EntityTransaction;
 import se.gym.entity.Member;
 import se.gym.entity.WorkoutClass;
 
@@ -1595,14 +1580,16 @@ import java.util.Comparator;
 import java.util.List;
 
 /** Fördjupning: medlemmar och bokningar (N:M via kopplingstabellen booking). */
-public class MemberRepository extends BaseRepository {
+public class MemberRepository {
+
+    private final EntityManagerFactory emf;
 
     /** Resultatrad för "antal bokningar per pass". */
     public record BookingCount(String workoutClassName, int maxSpots, long bookings) {
     }
 
     public MemberRepository(EntityManagerFactory emf) {
-        super(emf);
+        this.emf = emf;
     }
 
     public List<Member> findAll() {
@@ -1618,22 +1605,32 @@ public class MemberRepository extends BaseRepository {
      * och då rullas transaktionen tillbaka.
      */
     public void book(Integer memberId, Integer workoutClassId) {
-        inTransactionVoid(em -> {
-            Member member = em.find(Member.class, memberId);
-            WorkoutClass workoutClass = em.find(WorkoutClass.class, workoutClassId);
-            if (member == null || workoutClass == null) {
-                throw new IllegalArgumentException("Medlem eller pass finns inte");
+        try (EntityManager em = emf.createEntityManager()) {
+            EntityTransaction tx = em.getTransaction();
+            try {
+                tx.begin();
+                Member member = em.find(Member.class, memberId);
+                WorkoutClass workoutClass = em.find(WorkoutClass.class, workoutClassId);
+                if (member == null || workoutClass == null) {
+                    throw new IllegalArgumentException("Medlem eller pass finns inte");
+                }
+                if (member.getWorkoutClasses().contains(workoutClass)) {
+                    throw new IllegalStateException(member.getName() + " är redan bokad på " + workoutClass.getName());
+                }
+                if (workoutClass.getMembers().size() >= workoutClass.getMaxSpots()) {
+                    throw new IllegalStateException(workoutClass.getName() + " är fullbokat");
+                }
+                // Hjälpmetoden uppdaterar båda sidor. Member är ägande sida, så det är
+                // Member.workoutClasses som ger raden i booking vid commit.
+                member.book(workoutClass);
+                tx.commit();
+            } catch (RuntimeException e) {
+                if (tx.isActive()) {
+                    tx.rollback();
+                }
+                throw e;
             }
-            if (member.getWorkoutClasses().contains(workoutClass)) {
-                throw new IllegalStateException(member.getName() + " är redan bokad på " + workoutClass.getName());
-            }
-            if (workoutClass.getMembers().size() >= workoutClass.getMaxSpots()) {
-                throw new IllegalStateException(workoutClass.getName() + " är fullbokat");
-            }
-            // Hjälpmetoden uppdaterar båda sidor. Member är ägande sida, så det är
-            // Member.workoutClasses som ger raden i booking vid commit.
-            member.book(workoutClass);
-        });
+        }
     }
 
     /** Visar en medlems bokade pass, med instruktör, sorterade på veckodag och tid. */

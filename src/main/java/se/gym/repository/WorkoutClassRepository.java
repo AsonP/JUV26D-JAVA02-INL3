@@ -2,6 +2,7 @@ package se.gym.repository;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
+import jakarta.persistence.EntityTransaction;
 import se.gym.entity.Instructor;
 import se.gym.entity.WorkoutClass;
 
@@ -11,30 +12,43 @@ import java.util.Optional;
 
 /**
  * CRUD för träningspass.
- * - Skrivande metoder (create, update, delete) körs via inTransaction: commit, eller rollback vid fel.
- * - Läsande metoder öppnar en EntityManager i try-with-resources, så den stängs alltid.
- * - JOIN FETCH hämtar instruktören i samma fråga, så den går att läsa
+ * - Varje metod öppnar en egen EntityManager i try-with-resources, så den stängs alltid.
+ * - Skrivande metoder (create, update, delete) körs i en transaktion:
+ *   begin → arbete → commit, och rollback i catch om något går fel.
+ * - Läsande metoder använder join fetch så att instruktören är laddad
  *   även efter att EntityManager har stängts.
  */
-public class WorkoutClassRepository extends BaseRepository {
+public class WorkoutClassRepository {
+
+    private final EntityManagerFactory emf;
 
     public WorkoutClassRepository(EntityManagerFactory emf) {
-        super(emf);
+        this.emf = emf;
     }
 
     // ---------------------------------------------------------------- CREATE
 
     /** Sparar ett nytt pass och kopplar det till instruktören med angivet id. */
     public WorkoutClass create(WorkoutClass workoutClass, Integer instructorId) {
-        return inTransaction(em -> {
-            Instructor instructor = em.find(Instructor.class, instructorId);
-            if (instructor == null) {
-                throw new IllegalArgumentException("Instruktör med id " + instructorId + " finns inte");
+        try (EntityManager em = emf.createEntityManager()) {
+            EntityTransaction tx = em.getTransaction();
+            try {
+                tx.begin();
+                Instructor instructor = em.find(Instructor.class, instructorId);
+                if (instructor == null) {
+                    throw new IllegalArgumentException("Instruktör med id " + instructorId + " finns inte");
+                }
+                instructor.addWorkoutClass(workoutClass);   // sätter båda sidor av relationen
+                em.persist(workoutClass);
+                tx.commit();
+                return workoutClass;
+            } catch (RuntimeException e) {
+                if (tx.isActive()) {
+                    tx.rollback();
+                }
+                throw e;
             }
-            instructor.addWorkoutClass(workoutClass);   // sätter båda sidor av relationen
-            em.persist(workoutClass);
-            return workoutClass;
-        });
+        }
     }
 
     // ---------------------------------------------------------------- READ
@@ -78,25 +92,47 @@ public class WorkoutClassRepository extends BaseRepository {
 
     /** Uppdaterar ett befintligt pass (t.ex. ändrad tid eller antal platser) med merge. */
     public WorkoutClass update(WorkoutClass workoutClass) {
-        return inTransaction(em -> {
-            if (workoutClass.getId() == null || em.find(WorkoutClass.class, workoutClass.getId()) == null) {
-                throw new IllegalArgumentException("Passet finns inte i databasen och kan inte uppdateras");
+        try (EntityManager em = emf.createEntityManager()) {
+            EntityTransaction tx = em.getTransaction();
+            try {
+                tx.begin();
+                if (workoutClass.getId() == null || em.find(WorkoutClass.class, workoutClass.getId()) == null) {
+                    throw new IllegalArgumentException("Passet finns inte i databasen och kan inte uppdateras");
+                }
+                WorkoutClass merged = em.merge(workoutClass);
+                tx.commit();
+                return merged;
+            } catch (RuntimeException e) {
+                if (tx.isActive()) {
+                    tx.rollback();
+                }
+                throw e;
             }
-            return em.merge(workoutClass);
-        });
+        }
     }
 
     // ---------------------------------------------------------------- DELETE
 
     /** Tar bort passet. Returnerar true om något togs bort. Bokningar tas bort via ON DELETE CASCADE. */
     public boolean delete(Integer id) {
-        return inTransaction(em -> {
-            WorkoutClass workoutClass = em.find(WorkoutClass.class, id);
-            if (workoutClass == null) {
-                return false;
+        try (EntityManager em = emf.createEntityManager()) {
+            EntityTransaction tx = em.getTransaction();
+            try {
+                tx.begin();
+                WorkoutClass workoutClass = em.find(WorkoutClass.class, id);
+                if (workoutClass == null) {
+                    tx.commit();          // inget att ta bort, avsluta transaktionen normalt
+                    return false;
+                }
+                em.remove(workoutClass);
+                tx.commit();
+                return true;
+            } catch (RuntimeException e) {
+                if (tx.isActive()) {
+                    tx.rollback();
+                }
+                throw e;
             }
-            em.remove(workoutClass);
-            return true;
-        });
+        }
     }
 }

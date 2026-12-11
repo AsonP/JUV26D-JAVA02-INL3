@@ -2,6 +2,7 @@ package se.gym.repository;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
+import jakarta.persistence.EntityTransaction;
 import se.gym.entity.Member;
 import se.gym.entity.WorkoutClass;
 
@@ -10,14 +11,16 @@ import java.util.Comparator;
 import java.util.List;
 
 /** Fördjupning: medlemmar och bokningar (N:M via kopplingstabellen booking). */
-public class MemberRepository extends BaseRepository {
+public class MemberRepository {
+
+    private final EntityManagerFactory emf;
 
     /** Resultatrad för "antal bokningar per pass". */
     public record BookingCount(String workoutClassName, int maxSpots, long bookings) {
     }
 
     public MemberRepository(EntityManagerFactory emf) {
-        super(emf);
+        this.emf = emf;
     }
 
     public List<Member> findAll() {
@@ -33,22 +36,32 @@ public class MemberRepository extends BaseRepository {
      * och då rullas transaktionen tillbaka.
      */
     public void book(Integer memberId, Integer workoutClassId) {
-        inTransactionVoid(em -> {
-            Member member = em.find(Member.class, memberId);
-            WorkoutClass workoutClass = em.find(WorkoutClass.class, workoutClassId);
-            if (member == null || workoutClass == null) {
-                throw new IllegalArgumentException("Medlem eller pass finns inte");
+        try (EntityManager em = emf.createEntityManager()) {
+            EntityTransaction tx = em.getTransaction();
+            try {
+                tx.begin();
+                Member member = em.find(Member.class, memberId);
+                WorkoutClass workoutClass = em.find(WorkoutClass.class, workoutClassId);
+                if (member == null || workoutClass == null) {
+                    throw new IllegalArgumentException("Medlem eller pass finns inte");
+                }
+                if (member.getWorkoutClasses().contains(workoutClass)) {
+                    throw new IllegalStateException(member.getName() + " är redan bokad på " + workoutClass.getName());
+                }
+                if (workoutClass.getMembers().size() >= workoutClass.getMaxSpots()) {
+                    throw new IllegalStateException(workoutClass.getName() + " är fullbokat");
+                }
+                // Hjälpmetoden uppdaterar båda sidor. Member är ägande sida, så det är
+                // Member.workoutClasses som ger raden i booking vid commit.
+                member.book(workoutClass);
+                tx.commit();
+            } catch (RuntimeException e) {
+                if (tx.isActive()) {
+                    tx.rollback();
+                }
+                throw e;
             }
-            if (member.getWorkoutClasses().contains(workoutClass)) {
-                throw new IllegalStateException(member.getName() + " är redan bokad på " + workoutClass.getName());
-            }
-            if (workoutClass.getMembers().size() >= workoutClass.getMaxSpots()) {
-                throw new IllegalStateException(workoutClass.getName() + " är fullbokat");
-            }
-            // Hjälpmetoden uppdaterar båda sidor. Member är ägande sida, så det är
-            // Member.workoutClasses som ger raden i booking vid commit.
-            member.book(workoutClass);
-        });
+        }
     }
 
     /** Visar en medlems bokade pass, med instruktör, sorterade på veckodag och tid. */

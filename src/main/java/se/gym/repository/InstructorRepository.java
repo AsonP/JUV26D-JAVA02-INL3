@@ -12,10 +12,12 @@ import java.util.Optional;
  * Läser instruktörer med deras pass (1:N från @OneToMany-sidan).
  * Visar entity graph som alternativ till join fetch, som i lärarens OneToManyMain.
  */
-public class InstructorRepository extends BaseRepository {
+public class InstructorRepository {
+
+    private final EntityManagerFactory emf;
 
     public InstructorRepository(EntityManagerFactory emf) {
-        super(emf);
+        this.emf = emf;
     }
 
     /**
