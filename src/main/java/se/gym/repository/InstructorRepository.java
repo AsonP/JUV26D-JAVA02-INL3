@@ -10,7 +10,7 @@ import java.util.Optional;
 
 /**
  * Läser instruktörer med deras pass (1:N från @OneToMany-sidan).
- * Visar entity graph som alternativ till join fetch, som i lärarens OneToManyMain.
+ * Visar entity graph som alternativ till join fetch.
  */
 public class InstructorRepository {
 

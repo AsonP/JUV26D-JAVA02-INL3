@@ -8,8 +8,7 @@ import se.gym.entity.Member;
 import se.gym.entity.WorkoutClass;
 
 /**
- * Konfiguration i Java-kod i stället för persistence.xml (Jakarta Persistence 3.2),
- * på samma sätt som lärarens JPAMain.
+ * Konfiguration i Java-kod i stället för persistence.xml (Jakarta Persistence 3.2).
  *
  * Hibernate sköter anslutningarna till databasen själv. När EntityManagerFactory
  * stängs stänger Hibernate också alla anslutningar.
@@ -36,7 +35,7 @@ public final class DatabaseConfig {
                 .property(PersistenceConfiguration.JDBC_PASSWORD, requireEnv("MYSQL_PASS"))
                 // Hibernate ska inte skapa eller ändra tabeller – det gör sql/create.sql
                 .property("jakarta.persistence.schema-generation.database.action", "none")
-                // Visa SQL:en som Hibernate skickar, som i lärarens exempel
+                // Visa SQL:en som Hibernate skickar
                 .property("hibernate.show_sql", "true")
                 .property("hibernate.format_sql", "true")
                 .property("hibernate.highlight_sql", "true");

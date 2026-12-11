@@ -18,8 +18,8 @@ import java.util.Objects;
 /** En instruktör leder många pass (1:N). */
 @Entity
 @Table(name = "instructor")
-// Namngiven entity graph: hämtar instruktören tillsammans med alla pass i samma fråga
-// (som lärarens Organization.withMembers). Används i InstructorRepository.
+// Namngiven entity graph: hämtar instruktören tillsammans med alla pass i samma fråga.
+// Används i InstructorRepository.
 @NamedEntityGraph(name = "Instructor.withWorkoutClasses",
         attributeNodes = @NamedAttributeNode("workoutClasses"))
 public class Instructor {
@@ -60,7 +60,7 @@ public class Instructor {
         workoutClass.setInstructor(this);
     }
 
-    // equals/hashCode som i lärarens kod: tar hänsyn till Hibernates proxyobjekt.
+    // equals/hashCode som tar hänsyn till Hibernates proxyobjekt.
     // Två objekt är lika om de har samma id. hashCode är densamma för alla objekt av klassen,
     // så den ändras inte när id sätts vid persist (viktigt när objekten ligger i en Set).
     @Override

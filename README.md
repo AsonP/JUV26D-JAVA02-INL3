@@ -5,7 +5,7 @@ Fördjupningen lägger till medlemmar och bokningar (N:M via kopplingstabellen `
 
 **Teknik:** Java 27, Maven, Jakarta Persistence 3.2 (`jakarta.persistence`) med Hibernate 7.4 som implementation,
 MySQL i Docker (`mysql:latest`, version 26.10 vid testkörningen).
-Konfigurationen görs i Java-kod med `PersistenceConfiguration`, utan `persistence.xml`, på samma sätt som i lärarens `JPAMain`.
+Konfigurationen görs i Java-kod med `PersistenceConfiguration`, utan `persistence.xml`.
 
 ## Innehåll
 
@@ -13,7 +13,6 @@ Konfigurationen görs i Java-kod med `PersistenceConfiguration`, utan `persisten
 - [Projektstruktur](#projektstruktur)
 - [Så kör du projektet](#så-kör-du-projektet)
 - [Designval](#designval)
-- [Avvikelser från lärarens exempelkod](#avvikelser-från-lärarens-exempelkod)
 - [SQL – `sql/create.sql`](#sql--sqlcreatesql)
 - [SQL-frågor och svar](#sql-frågor-och-svar)
 - [Körresultat från `Main`](#körresultat-från-main)
@@ -78,8 +77,8 @@ och Java läser `MYSQL_URL`, `MYSQL_USER` och `MYSQL_PASS` som miljövariabler. 
 
 - **Ingen `persistence.xml`:** `DatabaseConfig` bygger en `PersistenceConfiguration` med `managedClass(...)`
   och `property(...)`, där adress, användare och lösenord sätts med `PersistenceConfiguration.JDBC_URL` m.fl.
-- **Anslutningarna sköts av Hibernate**, inte av en separat HikariCP-pool. Enligt läraren ska man använda
-  antingen det ena eller det andra, och se till att anslutningen stängs när programmet är klart.
+- **Anslutningarna sköts av Hibernate**, inte av en separat HikariCP-pool. Man använder antingen det ena
+  eller det andra, och ser till att anslutningen stängs när programmet är klart.
 - **Anslutningen stängs:** `Main` öppnar `EntityManagerFactory` i *try-with-resources*. När den stängs
   stänger Hibernate alla anslutningar till databasen, även om ett fel inträffar.
 - **EntityManager stängs alltid:** varje repository-metod öppnar sin `EntityManager` i *try-with-resources*.
@@ -87,12 +86,16 @@ och Java läser `MYSQL_URL`, `MYSQL_USER` och `MYSQL_PASS` som miljövariabler. 
   `tx.begin()` → arbete → `tx.commit()`, och en `catch` som gör `tx.rollback()` om transaktionen är aktiv
   och sedan kastar felet vidare. `Main` visar rollback genom att försöka skapa ett pass med `max_spots = 0`,
   vilket stoppas av CHECK-villkoret.
-- **Repositoryn får `EntityManagerFactory` i konstruktorn**, som lärarens `ActorRepository`.
+- **Rollback bara när transaktionen är aktiv:** `catch`-blocket kontrollerar `tx.isActive()` innan `tx.rollback()`,
+  så att rollback görs när ett fel inträffar mitt i en transaktion.
+- **Databasen skapas av `sql/create.sql`**, enligt uppgiften. Hibernate skapar eller ändrar inga tabeller
+  (`jakarta.persistence.schema-generation.database.action = none`).
+- **Repositoryn får `EntityManagerFactory` i konstruktorn**, så att hela programmet delar en enda fabrik.
 - **JPQL med namngivna parametrar** (`:weekday`, `:id`, `:memberId`), ingen strängsammanfogning.
 - **Två sätt att hämta relationer i samma fråga**, båda från föreläsningen:
   - `join fetch` i `WorkoutClassRepository` och `MemberRepository` (pass med instruktör).
   - En namngiven entity graph, `Instructor.withWorkoutClasses`, i `InstructorRepository`
-    (instruktör med alla pass, från `@OneToMany`-sidan), som lärarens `Organization.withMembers`.
+    (instruktör med alla pass, från `@OneToMany`-sidan).
   Båda undviker `LazyInitializationException` och N+1-frågor.
 - **SQL-loggen är påslagen** (`hibernate.show_sql`), så att man ser vilken SQL Hibernate skickar.
 - **Hjälpmetoder** (`Instructor.addWorkoutClass`, `Member.book`) uppdaterar båda sidor av relationen.
@@ -103,15 +106,6 @@ och Java läser `MYSQL_URL`, `MYSQL_USER` och `MYSQL_PASS` som miljövariabler. 
   så bokningar försvinner när ett pass eller en medlem tas bort.
 - **Modern Java:** `void main()` och `IO.println` (Java 25+), textblock för JPQL, `record`,
   mönstermatchning med `instanceof`, `Optional` och `java.time`.
-
-## Avvikelser från lärarens exempelkod
-
-- **Rollback-villkoret är rättat.** I lärarens `ActorRepository` står `if (!tx.isActive()) tx.rollback();`.
-  Utropstecknet gör att rollback bara anropas när transaktionen *inte* är aktiv, alltså aldrig när den
-  behövs. Här står `if (tx.isActive()) tx.rollback();`.
-- **Hibernate skapar inga tabeller.** Lärarens exempel använder `hibernate.hbm2ddl.auto = update`.
-  Uppgiften kräver att databasen skapas av `sql/create.sql`, så här är
-  `jakarta.persistence.schema-generation.database.action = none`.
 
 ## SQL – `sql/create.sql`
 
@@ -1028,8 +1022,7 @@ import se.gym.entity.Member;
 import se.gym.entity.WorkoutClass;
 
 /**
- * Konfiguration i Java-kod i stället för persistence.xml (Jakarta Persistence 3.2),
- * på samma sätt som lärarens JPAMain.
+ * Konfiguration i Java-kod i stället för persistence.xml (Jakarta Persistence 3.2).
  *
  * Hibernate sköter anslutningarna till databasen själv. När EntityManagerFactory
  * stängs stänger Hibernate också alla anslutningar.
@@ -1056,7 +1049,7 @@ public final class DatabaseConfig {
                 .property(PersistenceConfiguration.JDBC_PASSWORD, requireEnv("MYSQL_PASS"))
                 // Hibernate ska inte skapa eller ändra tabeller – det gör sql/create.sql
                 .property("jakarta.persistence.schema-generation.database.action", "none")
-                // Visa SQL:en som Hibernate skickar, som i lärarens exempel
+                // Visa SQL:en som Hibernate skickar
                 .property("hibernate.show_sql", "true")
                 .property("hibernate.format_sql", "true")
                 .property("hibernate.highlight_sql", "true");
@@ -1098,8 +1091,8 @@ import java.util.Objects;
 /** En instruktör leder många pass (1:N). */
 @Entity
 @Table(name = "instructor")
-// Namngiven entity graph: hämtar instruktören tillsammans med alla pass i samma fråga
-// (som lärarens Organization.withMembers). Används i InstructorRepository.
+// Namngiven entity graph: hämtar instruktören tillsammans med alla pass i samma fråga.
+// Används i InstructorRepository.
 @NamedEntityGraph(name = "Instructor.withWorkoutClasses",
         attributeNodes = @NamedAttributeNode("workoutClasses"))
 public class Instructor {
@@ -1140,7 +1133,7 @@ public class Instructor {
         workoutClass.setInstructor(this);
     }
 
-    // equals/hashCode som i lärarens kod: tar hänsyn till Hibernates proxyobjekt.
+    // equals/hashCode som tar hänsyn till Hibernates proxyobjekt.
     // Två objekt är lika om de har samma id. hashCode är densamma för alla objekt av klassen,
     // så den ändras inte när id sätts vid persist (viktigt när objekten ligger i en Set).
     @Override
@@ -1252,7 +1245,7 @@ public class WorkoutClass {
     public void setInstructor(Instructor instructor) { this.instructor = instructor; }
     public Set<Member> getMembers() { return members; }
 
-    // equals/hashCode som i lärarens kod: tar hänsyn till Hibernates proxyobjekt.
+    // equals/hashCode som tar hänsyn till Hibernates proxyobjekt.
     // Två objekt är lika om de har samma id. hashCode är densamma för alla objekt av klassen,
     // så den ändras inte när id sätts vid persist (viktigt när objekten ligger i en Set).
     @Override
@@ -1350,7 +1343,7 @@ public class Member {
         workoutClass.getMembers().add(this);
     }
 
-    // equals/hashCode som i lärarens kod: tar hänsyn till Hibernates proxyobjekt.
+    // equals/hashCode som tar hänsyn till Hibernates proxyobjekt.
     // Två objekt är lika om de har samma id. hashCode är densamma för alla objekt av klassen,
     // så den ändras inte när id sätts vid persist (viktigt när objekten ligger i en Set).
     @Override
@@ -1538,7 +1531,7 @@ import java.util.Optional;
 
 /**
  * Läser instruktörer med deras pass (1:N från @OneToMany-sidan).
- * Visar entity graph som alternativ till join fetch, som i lärarens OneToManyMain.
+ * Visar entity graph som alternativ till join fetch.
  */
 public class InstructorRepository {
 
@@ -1694,7 +1687,7 @@ import java.util.List;
  */
 public class Main {
 
-    // Instansmetod som startpunkt (Java 25+), samma skrivsätt som lärarens exempel
+    // Instansmetod som startpunkt (Java 25+)
     void main() {
         // EntityManagerFactory stängs automatiskt av try-with-resources, även vid fel.
         // Då stänger Hibernate också alla anslutningar till databasen.

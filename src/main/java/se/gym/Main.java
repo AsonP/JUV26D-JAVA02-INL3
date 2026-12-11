@@ -20,7 +20,7 @@ import java.util.List;
  */
 public class Main {
 
-    // Instansmetod som startpunkt (Java 25+), samma skrivsätt som lärarens exempel
+    // Instansmetod som startpunkt (Java 25+)
     void main() {
         // EntityManagerFactory stängs automatiskt av try-with-resources, även vid fel.
         // Då stänger Hibernate också alla anslutningar till databasen.

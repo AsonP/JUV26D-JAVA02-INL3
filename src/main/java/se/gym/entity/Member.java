@@ -60,7 +60,7 @@ public class Member {
         workoutClass.getMembers().add(this);
     }
 
-    // equals/hashCode som i lärarens kod: tar hänsyn till Hibernates proxyobjekt.
+    // equals/hashCode som tar hänsyn till Hibernates proxyobjekt.
     // Två objekt är lika om de har samma id. hashCode är densamma för alla objekt av klassen,
     // så den ändras inte när id sätts vid persist (viktigt när objekten ligger i en Set).
     @Override
